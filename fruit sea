@@ -11,15 +11,23 @@ local playerGui = player:WaitForChild("PlayerGui")
 
 if _G.MainFarmCleanup then pcall(_G.MainFarmCleanup) end
 if _G.StandaloneAutoQuestCleanup then pcall(_G.StandaloneAutoQuestCleanup) end
+if _G.AutoStatCleanup then pcall(_G.AutoStatCleanup) end
+if _G.UnifiedFarmStatCleanup then pcall(_G.UnifiedFarmStatCleanup) end
 
 local guiParent = (gethui and gethui()) or playerGui
-for _, oldName in ipairs({ "OptimizedQuestFarmHub", "StandaloneAutoQuestUI", "MegaQuestFarmHub" }) do
+for _, oldName in ipairs({
+	"OptimizedQuestFarmHub",
+	"StandaloneAutoQuestUI",
+	"MegaQuestFarmHub",
+	"AutoStatHubUI",
+	"UnifiedFarmStatHub",
+}) do
 	local old = guiParent:FindFirstChild(oldName) or playerGui:FindFirstChild(oldName)
 	if old then old:Destroy() end
 end
 
 -- ==========================================
--- BẢNG DỮ LIỆU KHỔNG LỒ (QUEST + MOB + ĐẢO)
+-- DỮ LIỆU MEGA FARM & CẤU HÌNH
 -- ==========================================
 local MEGA_QUEST_TABLE = {
 	{ npc = "Zak",            island = "Reiner",               npcPos = Vector3.new(213.3, 147.1, -709.9),  mob = "Reiner's Subordinate", mobPos = Vector3.new(127.5, 147.1, -752.7) },
@@ -65,6 +73,14 @@ local MEGA_MOB_TABLE = {
 	{ mob = "Lapahn",               island = "DrumsIsland",          pos = Vector3.new(-8016.4, 189.6, -9015.7) },
 }
 
+local STAT_NAMES = {
+	"Strength",
+	"Defense",
+	"Sword",
+	"Gun",
+	"Demon Fruit",
+}
+
 local CONFIG = {
 	IslandScanRadius = 1500,
 	TweenSpeed = 165,
@@ -78,6 +94,8 @@ local CONFIG = {
 	YesCooldown = 0.95,
 	StuckDialogReset = 2.2,
 	DefaultTool = "BlackLeg",
+	StatInterval = 0.22,
+	DefaultStatAmount = 1,
 }
 
 local BLOCKED_NPC = {
@@ -90,8 +108,11 @@ local BLOCKED_NPC = {
 
 local state = {
 	running = true,
+	minimized = false,
+	mainPage = "FARM", -- "FARM" hoặc "STAT"
+	-- Farm state
 	autoFarm = false,
-	activeTab = "QUEST", -- "QUEST" hoặc "MOB"
+	farmSubTab = "QUEST", -- "QUEST" hoặc "MOB"
 	selectedQuest = nil,
 	selectedMobSpot = nil,
 	questList = {},
@@ -106,6 +127,17 @@ local state = {
 	lastGoodPos = nil,
 	noclipActive = false,
 	debugText = "Chọn Quest/Mob rồi bật Auto Farm",
+	-- Stat state
+	statEnabled = false,
+	statSelected = {
+		["Strength"] = true,
+		["Defense"] = false,
+		["Sword"] = false,
+		["Gun"] = false,
+		["Demon Fruit"] = false,
+	},
+	statAmount = CONFIG.DefaultStatAmount,
+	statStatus = "Tắt",
 }
 
 local connections = {}
@@ -122,18 +154,12 @@ local function setNoclip(enable)
 	end
 end
 
-_G.MainFarmCleanup = function()
-	state.running = false
+local function stopTween()
 	if state.activeTween then
-		state.activeTween:Cancel()
+		pcall(function() state.activeTween:Cancel() end)
 		state.activeTween = nil
 	end
 	state.tweenGoalPos = nil
-	setNoclip(false)
-	for _, conn in ipairs(connections) do
-		if conn.Connected then conn:Disconnect() end
-	end
-	table.clear(connections)
 end
 
 local function getCharacter()
@@ -174,14 +200,6 @@ local function isAlive(model)
 	return hum and hum.Health > 0 and root and root:IsA("BasePart") and root.Parent ~= nil
 end
 
-local function stopTween()
-	if state.activeTween then
-		state.activeTween:Cancel()
-		state.activeTween = nil
-	end
-	state.tweenGoalPos = nil
-end
-
 local function ensureTweenTo(myRoot, destCF)
 	if not myRoot or not myRoot.Parent then return end
 	local distToGoal = (destCF.Position - myRoot.Position).Magnitude
@@ -199,7 +217,7 @@ local function ensureTweenTo(myRoot, destCF)
 
 	local duration = math.clamp(distToGoal / CONFIG.TweenSpeed, 0.05, 25)
 	if state.activeTween then
-		state.activeTween:Cancel()
+		pcall(function() state.activeTween:Cancel() end)
 		state.activeTween = nil
 	end
 	zeroVelocity(myRoot)
@@ -232,7 +250,7 @@ local function guardOutOfBounds(myRoot)
 end
 
 -- ==========================================
--- HỢP NHẤT BẢNG DỮ LIỆU KHỔNG LỒ + QUÉT BỔ SUNG ĐẢO
+-- LOGIC FARM (GIỮ NGUYÊN)
 -- ==========================================
 local function isValidQuestNPC(npcModel, prompt)
 	local nameL = string.lower(npcModel.Name)
@@ -274,7 +292,6 @@ local function rebuildMegaLists()
 		end
 	end
 
-	-- Quét thêm NPC Quest thực tế trong phạm vi đảo hiện tại
 	local talkFolder = workspace:FindFirstChild("NPC") and workspace.NPC:FindFirstChild("Talk")
 	if talkFolder then
 		for _, npc in ipairs(talkFolder:GetChildren()) do
@@ -328,7 +345,6 @@ local function rebuildMegaLists()
 		end
 	end
 
-	-- Quét thêm Mob thực tế trong Workspace.NPC.Fight trên đảo hiện tại
 	local fightFolder = workspace:FindFirstChild("NPC") and workspace.NPC:FindFirstChild("Fight")
 	if fightFolder then
 		local function addLiveMob(m)
@@ -365,9 +381,6 @@ local function rebuildMegaLists()
 	end)
 end
 
--- ==========================================
--- ĐỌC QUEST & KHỚP MOB KỂ CẢ KHI KHÁC TÊN / SỐ NHIỀU
--- ==========================================
 local function readCurrentQuest()
 	local pd = ReplicatedStorage:FindFirstChild("PlayerData")
 	local u = pd and pd:FindFirstChild(tostring(player.UserId))
@@ -439,7 +452,6 @@ local function getEffectiveTargetName(qInfo)
 	return "-"
 end
 
--- Khớp mob thông minh: khớp chính xác số ít/số nhiều, hoặc khớp từ gốc khi tên quest khác tên model (vd "Chefs" <-> "Angry Chef")
 local function isModelMatchingTarget(model, targetName)
 	if not targetName or targetName == "" or targetName == "-" then return false end
 
@@ -455,7 +467,6 @@ local function isModelMatchingTarget(model, targetName)
 		return true
 	end
 
-	-- Khớp từ gốc chính (vd "Chefs" -> "chef" nằm trong "angrychef", nhưng tránh "Monkey" khớp nhầm "Monkey Hunter")
 	local tWords = {}
 	for w in string.gmatch(string.lower(targetName), "[%a']+") do
 		local wn = normalizeSingular(w)
@@ -715,15 +726,189 @@ local function handleQuestStep(myRoot, qInfo)
 end
 
 -- ==========================================
--- GIAO DIỆN BẢNG HUB KHỔNG LỒ (1 NÚT AUTO FARM)
+-- LOGIC AUTO STAT (GIỮ NGUYÊN)
+-- ==========================================
+local function getAvailablePoints()
+	local pd = ReplicatedStorage:FindFirstChild("PlayerData")
+	local u = pd and pd:FindFirstChild(tostring(player.UserId))
+	if u then
+		for _, n in ipairs({ "Points", "StatPoints", "SkillPoints", "Point" }) do
+			local v = u:FindFirstChild(n, true)
+			if v and v:IsA("ValueBase") and tonumber(v.Value) then
+				return math.max(0, math.floor(tonumber(v.Value)))
+			end
+		end
+	end
+
+	for _, gui in ipairs(playerGui:GetDescendants()) do
+		if gui:IsA("TextLabel") then
+			local low = string.lower(gui.Text or "")
+			if string.find(low, "points", 1, true) then
+				local num = string.match(gui.Text, "(%d+)")
+				if num then
+					return tonumber(num) or 0
+				end
+			end
+		end
+	end
+
+	return math.huge
+end
+
+local function findStatControls(statName)
+	local targetLow = string.lower(statName)
+	local plusBtn = nil
+	local qtyBox = nil
+
+	for _, desc in ipairs(playerGui:GetDescendants()) do
+		if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+			local txtLow = string.lower(string.gsub(desc.Text or "", "^%s*(.-)%s*$", "%1"))
+			if txtLow == targetLow or (targetLow == "demon fruit" and (txtLow == "fruit" or txtLow == "devil fruit")) then
+				local row = desc.Parent
+				if row then
+					for _, child in ipairs(row:GetDescendants()) do
+						if child:IsA("GuiButton") then
+							local cTxt = string.gsub(child.Text or "", "%s+", "")
+							local cLow = string.lower(child.Name)
+							if cTxt == "+" or string.find(cLow, "plus", 1, true) or string.find(cLow, "add", 1, true) then
+								plusBtn = child
+							end
+						elseif child:IsA("TextBox") and not qtyBox then
+							qtyBox = child
+						end
+					end
+
+					if not plusBtn and row.Parent then
+						for _, child in ipairs(row.Parent:GetDescendants()) do
+							if child:IsA("GuiButton") then
+								local cTxt = string.gsub(child.Text or "", "%s+", "")
+								local cLow = string.lower(child.Name)
+								if cTxt == "+" or string.find(cLow, "plus", 1, true) or string.find(cLow, "add", 1, true) then
+									plusBtn = child
+									break
+								end
+							end
+						end
+					end
+				end
+
+				if plusBtn then
+					break
+				end
+			end
+		end
+	end
+
+	if not qtyBox then
+		for _, desc in ipairs(playerGui:GetDescendants()) do
+			if desc:IsA("TextBox") then
+				local p = desc.Parent
+				if p then
+					for _, sib in ipairs(p:GetDescendants()) do
+						if sib:IsA("TextLabel") and string.find(string.lower(sib.Text or ""), "point", 1, true) then
+							qtyBox = desc
+							break
+						end
+					end
+				end
+			end
+			if qtyBox then break end
+		end
+	end
+
+	return plusBtn, qtyBox
+end
+
+local function triggerButton(btn)
+	if not btn or not btn.Parent or not btn:IsA("GuiButton") then return false end
+	local fired = false
+	pcall(function()
+		if btn.MouseButton1Click then
+			fired = true
+		end
+	end)
+
+	if btn.AbsoluteSize.X > 0 and btn.AbsoluteSize.Y > 0 then
+		local inset = GuiService:GetGuiInset()
+		local cx = btn.AbsolutePosition.X + (btn.AbsoluteSize.X * 0.5) + inset.X
+		local cy = btn.AbsolutePosition.Y + (btn.AbsoluteSize.Y * 0.5) + inset.Y
+		pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+			task.delay(0.03, function()
+				pcall(function()
+					VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+				end)
+			end)
+		end)
+		fired = true
+	end
+
+	return fired
+end
+
+local function stepAutoStat()
+	local pts = getAvailablePoints()
+	if pts <= 0 then
+		state.statStatus = "Hết Points (0)"
+		return
+	end
+
+	local activeStats = {}
+	for _, name in ipairs(STAT_NAMES) do
+		if state.statSelected[name] then
+			table.insert(activeStats, name)
+		end
+	end
+
+	if #activeStats == 0 then
+		state.statStatus = "Chưa chọn stat nào"
+		return
+	end
+
+	for _, statName in ipairs(activeStats) do
+		if not state.running or not state.statEnabled then return end
+		if getAvailablePoints() <= 0 then
+			state.statStatus = "Hết Points (0)"
+			return
+		end
+
+		local plusBtn, qtyBox = findStatControls(statName)
+		local desiredAmt = math.max(1, math.floor(tonumber(state.statAmount) or CONFIG.DefaultStatAmount))
+
+		if qtyBox and qtyBox:IsA("TextBox") then
+			local boxNum = tonumber(qtyBox.Text)
+			if boxNum and boxNum > 0 then
+				desiredAmt = math.max(1, math.floor(boxNum))
+			else
+				pcall(function()
+					qtyBox.Text = tostring(desiredAmt)
+				end)
+			end
+		end
+
+		if plusBtn then
+			state.statStatus = string.format("Đang cộng %s (+%d)", statName, desiredAmt)
+			triggerButton(plusBtn)
+			task.wait(0.08)
+		else
+			state.statStatus = "Không thấy nút + của " .. statName
+		end
+	end
+end
+
+-- ==========================================
+-- GIAO DIỆN GỌN GÀNG THỐNG NHẤT (FARM + STAT)
 -- ==========================================
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "MegaQuestFarmHub"
+screenGui.Name = "UnifiedFarmStatHub"
 screenGui.ResetOnSpawn = false
 screenGui.Parent = guiParent
 
+local FULL_SIZE = UDim2.new(0, 315, 0, 378)
+local MINI_SIZE = UDim2.new(0, 315, 0, 30)
+
 local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 320, 0, 395)
+main.Size = FULL_SIZE
 main.Position = UDim2.new(0.04, 0, 0.16, 0)
 main.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
 main.BorderSizePixel = 0
@@ -734,17 +919,35 @@ local stroke = Instance.new("UIStroke", main)
 stroke.Color = Color3.fromRGB(65, 72, 88)
 stroke.Thickness = 1.2
 
-local topBar = Instance.new("TextLabel")
+local topBar = Instance.new("Frame")
 topBar.Size = UDim2.new(1, 0, 0, 30)
 topBar.BackgroundColor3 = Color3.fromRGB(30, 34, 44)
 topBar.BorderSizePixel = 0
-topBar.Text = "  MEGA QUEST + MOB AUTO FARM HUB"
-topBar.TextColor3 = Color3.fromRGB(240, 244, 255)
-topBar.Font = Enum.Font.GothamBold
-topBar.TextSize = 12
-topBar.TextXAlignment = Enum.TextXAlignment.Left
 topBar.Parent = main
 Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 8)
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(1, -36, 1, 0)
+titleLbl.Position = UDim2.new(0, 10, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Text = "MEGA FARM + STAT HUB"
+titleLbl.TextColor3 = Color3.fromRGB(240, 244, 255)
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 11
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.Parent = topBar
+
+local btnMin = Instance.new("TextButton")
+btnMin.Size = UDim2.new(0, 24, 0, 22)
+btnMin.Position = UDim2.new(1, -28, 0, 4)
+btnMin.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
+btnMin.BorderSizePixel = 0
+btnMin.Text = "-"
+btnMin.TextColor3 = Color3.fromRGB(240, 244, 255)
+btnMin.Font = Enum.Font.GothamBold
+btnMin.TextSize = 13
+btnMin.Parent = topBar
+Instance.new("UICorner", btnMin).CornerRadius = UDim.new(0, 5)
 
 local dragging, dragStart, startPos
 table.insert(connections, topBar.InputBegan:Connect(function(input)
@@ -758,39 +961,78 @@ table.insert(connections, topBar.InputBegan:Connect(function(input)
 	end
 end))
 table.insert(connections, UserInputService.InputChanged:Connect(function(input)
-	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 		local d = input.Position - dragStart
 		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
 	end
 end))
 
+local contentHolder = Instance.new("Frame")
+contentHolder.Size = UDim2.new(1, 0, 1, -30)
+contentHolder.Position = UDim2.new(0, 0, 0, 30)
+contentHolder.BackgroundTransparency = 1
+contentHolder.ClipsDescendants = true
+contentHolder.Parent = main
+
+-- Thanh chuyển trang chính: FARM | STAT
+local btnPageFarm = Instance.new("TextButton")
+btnPageFarm.Size = UDim2.new(0.5, -12, 0, 25)
+btnPageFarm.Position = UDim2.new(0, 10, 0, 6)
+btnPageFarm.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+btnPageFarm.BorderSizePixel = 0
+btnPageFarm.Text = "FARM & QUEST"
+btnPageFarm.TextColor3 = Color3.fromRGB(245, 248, 255)
+btnPageFarm.Font = Enum.Font.GothamBold
+btnPageFarm.TextSize = 10
+btnPageFarm.Parent = contentHolder
+Instance.new("UICorner", btnPageFarm).CornerRadius = UDim.new(0, 5)
+
+local btnPageStat = Instance.new("TextButton")
+btnPageStat.Size = UDim2.new(0.5, -12, 0, 25)
+btnPageStat.Position = UDim2.new(0.5, 2, 0, 6)
+btnPageStat.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
+btnPageStat.BorderSizePixel = 0
+btnPageStat.Text = "AUTO STAT"
+btnPageStat.TextColor3 = Color3.fromRGB(245, 248, 255)
+btnPageStat.Font = Enum.Font.GothamBold
+btnPageStat.TextSize = 10
+btnPageStat.Parent = contentHolder
+Instance.new("UICorner", btnPageStat).CornerRadius = UDim.new(0, 5)
+
+-- ================= TRANG FARM =================
+local farmPage = Instance.new("Frame")
+farmPage.Size = UDim2.new(1, 0, 1, -34)
+farmPage.Position = UDim2.new(0, 0, 0, 34)
+farmPage.BackgroundTransparency = 1
+farmPage.Parent = contentHolder
+
 local btnAutoFarm = Instance.new("TextButton")
-btnAutoFarm.Size = UDim2.new(0.60, -12, 0, 30)
-btnAutoFarm.Position = UDim2.new(0, 10, 0, 38)
+btnAutoFarm.Size = UDim2.new(0.60, -12, 0, 28)
+btnAutoFarm.Position = UDim2.new(0, 10, 0, 0)
 btnAutoFarm.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
 btnAutoFarm.BorderSizePixel = 0
 btnAutoFarm.Text = "Auto Farm: OFF"
 btnAutoFarm.TextColor3 = Color3.fromRGB(245, 248, 255)
 btnAutoFarm.Font = Enum.Font.GothamBold
 btnAutoFarm.TextSize = 11
-btnAutoFarm.Parent = main
+btnAutoFarm.Parent = farmPage
 Instance.new("UICorner", btnAutoFarm).CornerRadius = UDim.new(0, 6)
 
 local btnScan = Instance.new("TextButton")
-btnScan.Size = UDim2.new(0.40, -10, 0, 30)
-btnScan.Position = UDim2.new(0.60, 2, 0, 38)
+btnScan.Size = UDim2.new(0.40, -10, 0, 28)
+btnScan.Position = UDim2.new(0.60, 2, 0, 0)
 btnScan.BackgroundColor3 = Color3.fromRGB(52, 92, 170)
 btnScan.BorderSizePixel = 0
 btnScan.Text = "Quét & Nạp Đảo"
 btnScan.TextColor3 = Color3.fromRGB(245, 248, 255)
 btnScan.Font = Enum.Font.GothamSemibold
 btnScan.TextSize = 10
-btnScan.Parent = main
+btnScan.Parent = farmPage
 Instance.new("UICorner", btnScan).CornerRadius = UDim.new(0, 6)
 
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -20, 0, 48)
-statusLabel.Position = UDim2.new(0, 10, 0, 74)
+statusLabel.Size = UDim2.new(1, -20, 0, 42)
+statusLabel.Position = UDim2.new(0, 10, 0, 32)
 statusLabel.BackgroundColor3 = Color3.fromRGB(28, 31, 39)
 statusLabel.BorderSizePixel = 0
 statusLabel.Text = " Quest: - | Mob: -\n TT: Chọn Quest/Mob rồi bật Auto Farm"
@@ -799,46 +1041,128 @@ statusLabel.Font = Enum.Font.Gotham
 statusLabel.TextSize = 10
 statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 statusLabel.TextWrapped = true
-statusLabel.Parent = main
+statusLabel.Parent = farmPage
 Instance.new("UICorner", statusLabel).CornerRadius = UDim.new(0, 5)
 
 local btnTabQuest = Instance.new("TextButton")
-btnTabQuest.Size = UDim2.new(0.50, -12, 0, 26)
-btnTabQuest.Position = UDim2.new(0, 10, 0, 128)
+btnTabQuest.Size = UDim2.new(0.50, -12, 0, 24)
+btnTabQuest.Position = UDim2.new(0, 10, 0, 78)
 btnTabQuest.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
 btnTabQuest.BorderSizePixel = 0
 btnTabQuest.Text = "NPC Quest"
 btnTabQuest.TextColor3 = Color3.fromRGB(245, 248, 255)
 btnTabQuest.Font = Enum.Font.GothamBold
 btnTabQuest.TextSize = 10
-btnTabQuest.Parent = main
+btnTabQuest.Parent = farmPage
 Instance.new("UICorner", btnTabQuest).CornerRadius = UDim.new(0, 5)
 
 local btnTabMob = Instance.new("TextButton")
-btnTabMob.Size = UDim2.new(0.50, -12, 0, 26)
-btnTabMob.Position = UDim2.new(0.50, 2, 0, 128)
+btnTabMob.Size = UDim2.new(0.50, -12, 0, 24)
+btnTabMob.Position = UDim2.new(0.50, 2, 0, 78)
 btnTabMob.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
 btnTabMob.BorderSizePixel = 0
 btnTabMob.Text = "Mob / Đảo"
 btnTabMob.TextColor3 = Color3.fromRGB(245, 248, 255)
 btnTabMob.Font = Enum.Font.GothamBold
 btnTabMob.TextSize = 10
-btnTabMob.Parent = main
+btnTabMob.Parent = farmPage
 Instance.new("UICorner", btnTabMob).CornerRadius = UDim.new(0, 5)
 
 local scrollList = Instance.new("ScrollingFrame")
-scrollList.Size = UDim2.new(1, -20, 1, -168)
-scrollList.Position = UDim2.new(0, 10, 0, 160)
+scrollList.Size = UDim2.new(1, -20, 1, -110)
+scrollList.Position = UDim2.new(0, 10, 0, 106)
 scrollList.BackgroundColor3 = Color3.fromRGB(15, 17, 21)
 scrollList.BorderSizePixel = 0
 scrollList.ScrollBarThickness = 4
-scrollList.Parent = main
+scrollList.Parent = farmPage
 Instance.new("UICorner", scrollList).CornerRadius = UDim.new(0, 6)
 
 local listLayout = Instance.new("UIListLayout")
 listLayout.Padding = UDim.new(0, 4)
 listLayout.Parent = scrollList
 
+-- ================= TRANG STAT =================
+local statPage = Instance.new("Frame")
+statPage.Size = UDim2.new(1, 0, 1, -34)
+statPage.Position = UDim2.new(0, 0, 0, 34)
+statPage.BackgroundTransparency = 1
+statPage.Visible = false
+statPage.Parent = contentHolder
+
+local btnStatToggle = Instance.new("TextButton")
+btnStatToggle.Size = UDim2.new(0.64, -12, 0, 28)
+btnStatToggle.Position = UDim2.new(0, 10, 0, 0)
+btnStatToggle.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
+btnStatToggle.BorderSizePixel = 0
+btnStatToggle.Text = "Auto Stat: OFF"
+btnStatToggle.TextColor3 = Color3.fromRGB(245, 248, 255)
+btnStatToggle.Font = Enum.Font.GothamBold
+btnStatToggle.TextSize = 11
+btnStatToggle.Parent = statPage
+Instance.new("UICorner", btnStatToggle).CornerRadius = UDim.new(0, 6)
+
+local amtBox = Instance.new("TextBox")
+amtBox.Size = UDim2.new(0.36, -10, 0, 28)
+amtBox.Position = UDim2.new(0.64, 2, 0, 0)
+amtBox.BackgroundColor3 = Color3.fromRGB(32, 36, 46)
+amtBox.BorderSizePixel = 0
+amtBox.Text = tostring(CONFIG.DefaultStatAmount)
+amtBox.PlaceholderText = "Số"
+amtBox.TextColor3 = Color3.fromRGB(255, 225, 90)
+amtBox.Font = Enum.Font.GothamBold
+amtBox.TextSize = 11
+amtBox.Parent = statPage
+Instance.new("UICorner", amtBox).CornerRadius = UDim.new(0, 6)
+
+table.insert(connections, amtBox.FocusLost:Connect(function()
+	local n = tonumber(amtBox.Text)
+	if n and n >= 1 then
+		state.statAmount = math.floor(n)
+		amtBox.Text = tostring(state.statAmount)
+	else
+		amtBox.Text = tostring(state.statAmount)
+	end
+end))
+
+for idx, statName in ipairs(STAT_NAMES) do
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, -20, 0, 28)
+	b.Position = UDim2.new(0, 10, 0, 34 + (idx - 1) * 33)
+	b.BackgroundColor3 = state.statSelected[statName] and Color3.fromRGB(46, 160, 67) or Color3.fromRGB(32, 36, 46)
+	b.BorderSizePixel = 0
+	b.Text = string.format("  %s: %s", statName, state.statSelected[statName] and "ON" or "OFF")
+	b.TextColor3 = Color3.fromRGB(235, 240, 250)
+	b.Font = Enum.Font.GothamSemibold
+	b.TextSize = 11
+	b.TextXAlignment = Enum.TextXAlignment.Left
+	b.Parent = statPage
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+
+	b.MouseButton1Click:Connect(function()
+		state.statSelected[statName] = not state.statSelected[statName]
+		local on = state.statSelected[statName]
+		b.Text = string.format("  %s: %s", statName, on and "ON" or "OFF")
+		b.BackgroundColor3 = on and Color3.fromRGB(46, 160, 67) or Color3.fromRGB(32, 36, 46)
+	end)
+end
+
+local statStatusLbl = Instance.new("TextLabel")
+statStatusLbl.Size = UDim2.new(1, -20, 0, 24)
+statStatusLbl.Position = UDim2.new(0, 10, 1, -28)
+statStatusLbl.BackgroundColor3 = Color3.fromRGB(28, 31, 39)
+statStatusLbl.BorderSizePixel = 0
+statStatusLbl.Text = " TT: Tắt"
+statStatusLbl.TextColor3 = Color3.fromRGB(165, 215, 255)
+statStatusLbl.Font = Enum.Font.Gotham
+statStatusLbl.TextSize = 10
+statStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+statStatusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+statStatusLbl.Parent = statPage
+Instance.new("UICorner", statStatusLbl).CornerRadius = UDim.new(0, 5)
+
+-- ==========================================
+-- CẬP NHẬT UI & SỰ KIỆN
+-- ==========================================
 local function updateStatus(qInfo)
 	local qTxt = state.selectedQuest and state.selectedQuest.npc or (state.selectedMobSpot and ("Mob:" .. state.selectedMobSpot.mob) or "-")
 	local mTxt = getEffectiveTargetName(qInfo)
@@ -850,7 +1174,7 @@ local function renderList()
 		if c:IsA("TextButton") then c:Destroy() end
 	end
 
-	if state.activeTab == "QUEST" then
+	if state.farmSubTab == "QUEST" then
 		for idx, item in ipairs(state.questList) do
 			local row = Instance.new("TextButton")
 			row.Size = UDim2.new(1, -6, 0, 28)
@@ -906,15 +1230,38 @@ local function renderList()
 	end)
 end
 
+btnMin.MouseButton1Click:Connect(function()
+	state.minimized = not state.minimized
+	contentHolder.Visible = not state.minimized
+	main.Size = state.minimized and MINI_SIZE or FULL_SIZE
+	btnMin.Text = state.minimized and "+" or "-"
+end)
+
+btnPageFarm.MouseButton1Click:Connect(function()
+	state.mainPage = "FARM"
+	farmPage.Visible = true
+	statPage.Visible = false
+	btnPageFarm.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+	btnPageStat.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
+end)
+
+btnPageStat.MouseButton1Click:Connect(function()
+	state.mainPage = "STAT"
+	farmPage.Visible = false
+	statPage.Visible = true
+	btnPageStat.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+	btnPageFarm.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
+end)
+
 btnTabQuest.MouseButton1Click:Connect(function()
-	state.activeTab = "QUEST"
+	state.farmSubTab = "QUEST"
 	btnTabQuest.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
 	btnTabMob.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
 	renderList()
 end)
 
 btnTabMob.MouseButton1Click:Connect(function()
-	state.activeTab = "MOB"
+	state.farmSubTab = "MOB"
 	btnTabMob.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
 	btnTabQuest.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
 	renderList()
@@ -940,6 +1287,31 @@ btnScan.MouseButton1Click:Connect(function()
 	btnScan.Text = "Đã nạp!"
 	task.delay(1, function() btnScan.Text = "Quét & Nạp Đảo" end)
 end)
+
+btnStatToggle.MouseButton1Click:Connect(function()
+	local n = tonumber(amtBox.Text)
+	if n and n >= 1 then state.statAmount = math.floor(n) end
+	state.statEnabled = not state.statEnabled
+	btnStatToggle.Text = state.statEnabled and "Auto Stat: ON" or "Auto Stat: OFF"
+	btnStatToggle.BackgroundColor3 = state.statEnabled and Color3.fromRGB(46, 160, 67) or Color3.fromRGB(45, 49, 60)
+	if not state.statEnabled then
+		state.statStatus = "Tắt"
+		statStatusLbl.Text = " TT: Tắt"
+	end
+end)
+
+_G.UnifiedFarmStatCleanup = function()
+	state.running = false
+	state.autoFarm = false
+	state.statEnabled = false
+	stopTween()
+	setNoclip(false)
+	for _, conn in ipairs(connections) do
+		if conn.Connected then conn:Disconnect() end
+	end
+	table.clear(connections)
+	if screenGui and screenGui.Parent then screenGui:Destroy() end
+end
 
 rebuildMegaLists()
 renderList()
@@ -1016,5 +1388,15 @@ task.spawn(function()
 			runAutoAttack()
 		end
 		task.wait(CONFIG.AuraInterval)
+	end
+end)
+
+task.spawn(function()
+	while state.running do
+		if state.statEnabled then
+			stepAutoStat()
+		end
+		statStatusLbl.Text = " TT: " .. state.statStatus
+		task.wait(CONFIG.StatInterval)
 	end
 end)
