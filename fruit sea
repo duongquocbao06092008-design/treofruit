@@ -1,0 +1,1020 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local GuiService = game:GetService("GuiService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+if _G.MainFarmCleanup then pcall(_G.MainFarmCleanup) end
+if _G.StandaloneAutoQuestCleanup then pcall(_G.StandaloneAutoQuestCleanup) end
+
+local guiParent = (gethui and gethui()) or playerGui
+for _, oldName in ipairs({ "OptimizedQuestFarmHub", "StandaloneAutoQuestUI", "MegaQuestFarmHub" }) do
+	local old = guiParent:FindFirstChild(oldName) or playerGui:FindFirstChild(oldName)
+	if old then old:Destroy() end
+end
+
+-- ==========================================
+-- BẢNG DỮ LIỆU KHỔNG LỒ (QUEST + MOB + ĐẢO)
+-- ==========================================
+local MEGA_QUEST_TABLE = {
+	{ npc = "Zak",            island = "Reiner",               npcPos = Vector3.new(213.3, 147.1, -709.9),  mob = "Reiner's Subordinate", mobPos = Vector3.new(127.5, 147.1, -752.7) },
+	{ npc = "Eddy",           island = "Reiner",               npcPos = Vector3.new(191.5, 148.4, -767.5),  mob = "Reiner's Subordinate", mobPos = Vector3.new(127.5, 147.1, -752.7) },
+	{ npc = "Vast",           island = "Bandits",              npcPos = Vector3.new(398.4, 88.3, -1071.6),  mob = "Bandit",               mobPos = Vector3.new(179.3, 37.2, -1105.2) },
+	{ npc = "Woppa",          island = "Bandits",              npcPos = Vector3.new(175.4, 40.9, -1147.3),  mob = "Bandit",               mobPos = Vector3.new(179.3, 37.2, -1105.2) },
+	{ npc = "Abu",            island = "Bandits",              npcPos = Vector3.new(167.0, 38.3, -934.8),   mob = "Bandit Leader",        mobPos = Vector3.new(245.0, 38.0, -928.2) },
+	{ npc = "Zet",            island = "Gorillas",             npcPos = Vector3.new(-1218.5, 50.5, 2305.5), mob = "Monkey",               mobPos = Vector3.new(-1218.5, 50.5, 2305.5) },
+	{ npc = "Dyne",           island = "Baratie",              npcPos = Vector3.new(2234.4, 64.1, 1676.4),  mob = "Angry Chef",           mobPos = Vector3.new(2235.9, 28.1, 1698.7) },
+	{ npc = "Viz",            island = "Baratie",              npcPos = Vector3.new(2235.9, 28.1, 1698.7),  mob = "Krieg Pirate",         mobPos = Vector3.new(2234.4, 64.1, 1676.4) },
+	{ npc = "Sanji",          island = "Baratie",              npcPos = Vector3.new(2234.4, 64.1, 1676.4),  mob = "Angry Chef",           mobPos = Vector3.new(2235.9, 28.1, 1698.7) },
+	{ npc = "Unrio",          island = "Orange",               npcPos = Vector3.new(210.9, 37.2, -1102.6),  mob = "Bandit",               mobPos = Vector3.new(210.9, 37.2, -1102.6) },
+	{ npc = "King",           island = "Orange",               npcPos = Vector3.new(245.0, 38.0, -928.2),   mob = "Bandit Leader",        mobPos = Vector3.new(245.0, 38.0, -928.2) },
+	{ npc = "Attach",         island = "Smoke",                npcPos = Vector3.new(2237.4, 61.2, -3499.1), mob = "Smoke Admiral",        mobPos = Vector3.new(2568.8, 60.0, -3284.6) },
+}
+
+local MEGA_MOB_TABLE = {
+	{ mob = "Bandit",               island = "Bandits",              pos = Vector3.new(179.3, 37.2, -1105.2) },
+	{ mob = "Bandit Leader",        island = "Bandits",              pos = Vector3.new(245.0, 38.0, -928.2) },
+	{ mob = "Reiner's Subordinate", island = "Reiner",               pos = Vector3.new(127.5, 147.1, -752.7) },
+	{ mob = "Monkey",               island = "Gorillas",             pos = Vector3.new(-1218.5, 50.5, 2305.5) },
+	{ mob = "Angry Chef",           island = "Baratie",              pos = Vector3.new(2235.9, 28.1, 1698.7) },
+	{ mob = "Krieg Pirate",         island = "Baratie",              pos = Vector3.new(2234.4, 64.1, 1676.4) },
+	{ mob = "Sand Pirate",          island = "Sandora",              pos = Vector3.new(-6733.0, 21.4, -4847.6) },
+	{ mob = "Desert Brigand",       island = "Sandora",              pos = Vector3.new(-6809.4, 21.4, -4245.6) },
+	{ mob = "Fishman",              island = "Fishmen",              pos = Vector3.new(-1727.7, 28.6, -5789.2) },
+	{ mob = "Graverobber",          island = "Fishmen",              pos = Vector3.new(-1575.5, 65.9, -6482.9) },
+	{ mob = "Sky Soldier",          island = "SkyNpcs",              pos = Vector3.new(5266.2, 1167.0, -7512.9) },
+	{ mob = "Divine Guardian",      island = "SkyNpcs",              pos = Vector3.new(5300.3, 1238.3, -9725.7) },
+	{ mob = "Gladiator",            island = "Gladiators",           pos = Vector3.new(5379.5, 46.8, -504.1) },
+	{ mob = "Wanderer",             island = "Cactus Island",        pos = Vector3.new(8945.0, 63.8, 4728.0) },
+	{ mob = "Lackey",               island = "Cactus Island",        pos = Vector3.new(9019.8, 64.0, 5325.8) },
+	{ mob = "Escaped Prisoner",     island = "Indomitable Fortress", pos = Vector3.new(-9676.5, 26.7, 1861.9) },
+	{ mob = "Weak Prisoner",        island = "Starvation Prison",    pos = Vector3.new(-29762.1, 2573.8, 3193.2) },
+	{ mob = "Torturer",             island = "Starvation Prison",    pos = Vector3.new(-29014.2, 2573.8, 2913.5) },
+	{ mob = "Strong Prisoner",      island = "Blazing Prison",       pos = Vector3.new(-36733.7, 6169.2, -17291.8) },
+	{ mob = "Bazooka Unit",         island = "Blazing Prison",       pos = Vector3.new(-36656.3, 6169.2, -16472.5) },
+	{ mob = "Dangerous Prisoner",   island = "Freezing Prison",      pos = Vector3.new(24419.9, 12274.0, -4393.3) },
+	{ mob = "Prison Enforcer",      island = "Freezing Prison",      pos = Vector3.new(23585.3, 12274.0, -3846.1) },
+	{ mob = "Deadly Prisoner",      island = "Eternal Prison",       pos = Vector3.new(26267.7, 7484.5, -5251.2) },
+	{ mob = "Sentry Golem",         island = "Eternal Prison",       pos = Vector3.new(25798.9, 7487.3, -3993.2) },
+	{ mob = "Winter Bandit",        island = "DrumsIsland",          pos = Vector3.new(-6711.5, 92.6, -8944.8) },
+	{ mob = "Lapahn",               island = "DrumsIsland",          pos = Vector3.new(-8016.4, 189.6, -9015.7) },
+}
+
+local CONFIG = {
+	IslandScanRadius = 1500,
+	TweenSpeed = 165,
+	HoverHeight = 7.5,
+	SnapDistance = 14,
+	MaxSafeStepDist = 700,
+	AuraRadius = 40,
+	AuraInterval = 0.14,
+	TalkCooldown = 1.35,
+	DialogSettleDelay = 0.65,
+	YesCooldown = 0.95,
+	StuckDialogReset = 2.2,
+	DefaultTool = "BlackLeg",
+}
+
+local BLOCKED_NPC = {
+	"boss", "devil", "fruit", "seller", "shop", "dealer", "store", "market",
+	"haki", "buso", "ken", "conqueror", "race", "reroll", "spin",
+	"spawn", "setspawn", "home", "boat", "ship", "dock", "teleport",
+	"stat", "reset", "bank", "craft", "upgrade", "blacksmith", "sword",
+	"style", "trainer", "teacher", "master", "title", "daily", "gacha", "merchant"
+}
+
+local state = {
+	running = true,
+	autoFarm = false,
+	activeTab = "QUEST", -- "QUEST" hoặc "MOB"
+	selectedQuest = nil,
+	selectedMobSpot = nil,
+	questList = {},
+	mobList = {},
+	lockedMobModel = nil,
+	lastQuestSig = "",
+	activeTween = nil,
+	tweenGoalPos = nil,
+	lastTalkTick = 0,
+	lastYesTick = 0,
+	dialogOpenedAt = 0,
+	lastGoodPos = nil,
+	noclipActive = false,
+	debugText = "Chọn Quest/Mob rồi bật Auto Farm",
+}
+
+local connections = {}
+
+local function setNoclip(enable)
+	local char = player.Character
+	if not char then return end
+	if not enable and not state.noclipActive then return end
+	state.noclipActive = enable
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") then
+			part.CanCollide = not enable
+		end
+	end
+end
+
+_G.MainFarmCleanup = function()
+	state.running = false
+	if state.activeTween then
+		state.activeTween:Cancel()
+		state.activeTween = nil
+	end
+	state.tweenGoalPos = nil
+	setNoclip(false)
+	for _, conn in ipairs(connections) do
+		if conn.Connected then conn:Disconnect() end
+	end
+	table.clear(connections)
+end
+
+local function getCharacter()
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if char and root and hum and hum.Health > 0 then
+		return char, root, hum
+	end
+	return nil
+end
+
+local function zeroVelocity(part)
+	if not part or not part:IsA("BasePart") then return end
+	pcall(function()
+		part.AssemblyLinearVelocity = Vector3.zero
+		part.AssemblyAngularVelocity = Vector3.zero
+	end)
+end
+
+local function makeDownwardHoverCFrame(targetPos, hoverHeight)
+	return CFrame.lookAt(targetPos + Vector3.new(0, hoverHeight, 0), targetPos)
+end
+
+local function getRoot(model)
+	if not model or not model:IsA("Model") then return nil end
+	return model:FindFirstChild("HumanoidRootPart")
+		or model:FindFirstChild("UpperTorso")
+		or model:FindFirstChild("Torso")
+		or model.PrimaryPart
+		or model:FindFirstChildWhichIsA("BasePart")
+end
+
+local function isAlive(model)
+	if not model or not model.Parent then return false end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	local root = getRoot(model)
+	return hum and hum.Health > 0 and root and root:IsA("BasePart") and root.Parent ~= nil
+end
+
+local function stopTween()
+	if state.activeTween then
+		state.activeTween:Cancel()
+		state.activeTween = nil
+	end
+	state.tweenGoalPos = nil
+end
+
+local function ensureTweenTo(myRoot, destCF)
+	if not myRoot or not myRoot.Parent then return end
+	local distToGoal = (destCF.Position - myRoot.Position).Magnitude
+	if distToGoal < 2 then
+		stopTween()
+		zeroVelocity(myRoot)
+		return
+	end
+
+	local playing = state.activeTween and state.activeTween.PlaybackState == Enum.PlaybackState.Playing
+	local goalShifted = state.tweenGoalPos and ((destCF.Position - state.tweenGoalPos).Magnitude > 18)
+	if playing and not goalShifted then
+		return
+	end
+
+	local duration = math.clamp(distToGoal / CONFIG.TweenSpeed, 0.05, 25)
+	if state.activeTween then
+		state.activeTween:Cancel()
+		state.activeTween = nil
+	end
+	zeroVelocity(myRoot)
+	state.tweenGoalPos = destCF.Position
+	local tw = TweenService:Create(myRoot, TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = destCF })
+	state.activeTween = tw
+	tw:Play()
+end
+
+local function guardOutOfBounds(myRoot)
+	local pos = myRoot.Position
+	if math.abs(pos.X) > 65000 or math.abs(pos.Z) > 65000 or pos.Y < -500 or pos.Y > 20000 then
+		stopTween()
+		zeroVelocity(myRoot)
+		if state.lastGoodPos then
+			myRoot.CFrame = CFrame.new(state.lastGoodPos + Vector3.new(0, 4, 0))
+		end
+		return true
+	end
+
+	if state.lastGoodPos and (pos - state.lastGoodPos).Magnitude > CONFIG.MaxSafeStepDist and not (state.activeTween and state.activeTween.PlaybackState == Enum.PlaybackState.Playing) then
+		stopTween()
+		zeroVelocity(myRoot)
+		myRoot.CFrame = CFrame.new(state.lastGoodPos + Vector3.new(0, 4, 0))
+		return true
+	end
+
+	state.lastGoodPos = pos
+	return false
+end
+
+-- ==========================================
+-- HỢP NHẤT BẢNG DỮ LIỆU KHỔNG LỒ + QUÉT BỔ SUNG ĐẢO
+-- ==========================================
+local function isValidQuestNPC(npcModel, prompt)
+	local nameL = string.lower(npcModel.Name)
+	for _, bad in ipairs(BLOCKED_NPC) do
+		if string.find(nameL, bad, 1, true) then
+			return false
+		end
+	end
+	local comb = string.lower(npcModel.Name .. " " .. (prompt.ActionText or "") .. " " .. (prompt.ObjectText or ""))
+	for _, bad in ipairs(BLOCKED_NPC) do
+		if string.find(comb, bad, 1, true) then
+			return false
+		end
+	end
+	return true
+end
+
+local function rebuildMegaLists()
+	table.clear(state.questList)
+	table.clear(state.mobList)
+
+	local _, myRoot = getCharacter()
+	local myPos = myRoot and myRoot.Position
+
+	local seenQuest = {}
+	for _, q in ipairs(MEGA_QUEST_TABLE) do
+		local key = string.lower(q.npc) .. "|" .. string.lower(q.mob)
+		if not seenQuest[key] then
+			seenQuest[key] = true
+			local d = myPos and (q.npcPos - myPos).Magnitude or 99999
+			table.insert(state.questList, {
+				npc = q.npc,
+				island = q.island,
+				npcPos = q.npcPos,
+				mob = q.mob,
+				mobPos = q.mobPos,
+				dist = d,
+			})
+		end
+	end
+
+	-- Quét thêm NPC Quest thực tế trong phạm vi đảo hiện tại
+	local talkFolder = workspace:FindFirstChild("NPC") and workspace.NPC:FindFirstChild("Talk")
+	if talkFolder then
+		for _, npc in ipairs(talkFolder:GetChildren()) do
+			if npc:IsA("Model") then
+				local r = getRoot(npc)
+				local prompt = (r and r:FindFirstChild("TalkClick")) or npc:FindFirstChildWhichIsA("ProximityPrompt", true)
+				if r and prompt and isValidQuestNPC(npc, prompt) then
+					local d = myPos and (r.Position - myPos).Magnitude or 0
+					if not myPos or d <= CONFIG.IslandScanRadius then
+						local exists = false
+						for _, item in ipairs(state.questList) do
+							if string.lower(item.npc) == string.lower(npc.Name) then
+								item.npcPos = r.Position
+								item.dist = d
+								exists = true
+								break
+							end
+						end
+						if not exists then
+							table.insert(state.questList, {
+								npc = npc.Name,
+								island = "Đảo Hiện Tại",
+								npcPos = r.Position,
+								mob = nil,
+								mobPos = nil,
+								dist = d,
+							})
+						end
+					end
+				end
+			end
+		end
+	end
+
+	table.sort(state.questList, function(a, b)
+		return a.dist < b.dist
+	end)
+
+	local seenMob = {}
+	for _, m in ipairs(MEGA_MOB_TABLE) do
+		local key = string.lower(m.mob) .. "|" .. string.lower(m.island)
+		if not seenMob[key] then
+			seenMob[key] = true
+			local d = myPos and (m.pos - myPos).Magnitude or 99999
+			table.insert(state.mobList, {
+				mob = m.mob,
+				island = m.island,
+				pos = m.pos,
+				dist = d,
+			})
+		end
+	end
+
+	-- Quét thêm Mob thực tế trong Workspace.NPC.Fight trên đảo hiện tại
+	local fightFolder = workspace:FindFirstChild("NPC") and workspace.NPC:FindFirstChild("Fight")
+	if fightFolder then
+		local function addLiveMob(m)
+			if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") then
+				local r = getRoot(m)
+				if r then
+					local d = myPos and (r.Position - myPos).Magnitude or 0
+					if not myPos or d <= CONFIG.IslandScanRadius then
+						local folderName = (m.Parent and m.Parent ~= fightFolder) and m.Parent.Name or "Đảo Hiện Tại"
+						local key = string.lower(m.Name) .. "|" .. string.lower(folderName)
+						if not seenMob[key] then
+							seenMob[key] = true
+							table.insert(state.mobList, {
+								mob = m.Name,
+								island = folderName,
+								pos = r.Position,
+								dist = d,
+							})
+						end
+					end
+				end
+			end
+		end
+		for _, item in ipairs(fightFolder:GetChildren()) do
+			if item:IsA("Model") then addLiveMob(item)
+			elseif item:IsA("Folder") then
+				for _, sub in ipairs(item:GetChildren()) do addLiveMob(sub) end
+			end
+		end
+	end
+
+	table.sort(state.mobList, function(a, b)
+		return a.dist < b.dist
+	end)
+end
+
+-- ==========================================
+-- ĐỌC QUEST & KHỚP MOB KỂ CẢ KHI KHÁC TÊN / SỐ NHIỀU
+-- ==========================================
+local function readCurrentQuest()
+	local pd = ReplicatedStorage:FindFirstChild("PlayerData")
+	local u = pd and pd:FindFirstChild(tostring(player.UserId))
+	local qNode = u and u:FindFirstChild("Quest")
+
+	local questName = (qNode and qNode:IsA("StringValue")) and qNode.Value or ""
+	local qIdObj = qNode and qNode:FindFirstChild("ID")
+	local qMinObj = qNode and qNode:FindFirstChild("MinProg")
+	local qMaxObj = qNode and qNode:FindFirstChild("MaxProg")
+	local qEnemyObj = qNode and qNode:FindFirstChild("Enemy")
+
+	local idNum = (qIdObj and qIdObj:IsA("ValueBase")) and (tonumber(qIdObj.Value) or 0) or 0
+	local minNum = (qMinObj and qMinObj:IsA("ValueBase")) and (tonumber(qMinObj.Value) or 0) or 0
+	local maxNum = (qMaxObj and qMaxObj:IsA("ValueBase")) and (tonumber(qMaxObj.Value) or 0) or 0
+	local enemyVal = (qEnemyObj and qEnemyObj:IsA("StringValue")) and qEnemyObj.Value or ""
+
+	local hasQuest = (idNum > 0) or (questName ~= "" and string.lower(questName) ~= "quest: ")
+	if not hasQuest then
+		return { active = false, name = "", id = 0, cur = 0, max = 0, enemyVal = "", parsedMob = "" }
+	end
+
+	local parsedMob = string.match(questName, "[Dd]efeat%s+%d+%s+[Oo]f%s+(.+)$")
+		or string.match(questName, "[Kk]ill%s+%d+%s+[Oo]f%s+(.+)$")
+		or string.match(questName, "[Dd]efeat%s+%d+%s+(.+)$")
+		or string.match(questName, "[Kk]ill%s+%d+%s+(.+)$")
+		or string.match(questName, "[Dd]efeat%s+(.+)$")
+		or ""
+
+	return {
+		active = true,
+		name = questName,
+		id = idNum,
+		cur = minNum,
+		max = maxNum,
+		enemyVal = enemyVal,
+		parsedMob = parsedMob,
+	}
+end
+
+local function normalizeSingular(s)
+	s = string.lower(string.gsub(s or "", "^%s*(.-)%s*$", "%1"))
+	s = string.gsub(s, "%s+", "")
+	s = string.gsub(s, "ies$", "y")
+	s = string.gsub(s, "es$", "")
+	s = string.gsub(s, "s$", "")
+	return s
+end
+
+local function getEffectiveTargetName(qInfo)
+	if state.selectedMobSpot then
+		return state.selectedMobSpot.mob
+	end
+	if qInfo and qInfo.active then
+		local raw = (qInfo.parsedMob ~= "" and qInfo.parsedMob) or qInfo.enemyVal or ""
+		local low = string.lower(raw)
+		if string.find(low, "leader of the bandit", 1, true) or string.find(low, "bandit leader", 1, true) then
+			return "Bandit Leader"
+		end
+		if string.find(low, "reiner", 1, true) and string.find(low, "subordinate", 1, true) then
+			return "Reiner's Subordinate"
+		end
+		if raw ~= "" then
+			return raw
+		end
+	end
+	if state.selectedQuest and state.selectedQuest.mob then
+		return state.selectedQuest.mob
+	end
+	return "-"
+end
+
+-- Khớp mob thông minh: khớp chính xác số ít/số nhiều, hoặc khớp từ gốc khi tên quest khác tên model (vd "Chefs" <-> "Angry Chef")
+local function isModelMatchingTarget(model, targetName)
+	if not targetName or targetName == "" or targetName == "-" then return false end
+
+	local mNorm = normalizeSingular(model.Name)
+	local tNorm = normalizeSingular(targetName)
+	if mNorm == tNorm then
+		return true
+	end
+
+	local parentFolder = model.Parent
+	local pNorm = (parentFolder and parentFolder.Name ~= "Fight") and normalizeSingular(parentFolder.Name) or ""
+	if pNorm ~= "" and pNorm == tNorm then
+		return true
+	end
+
+	-- Khớp từ gốc chính (vd "Chefs" -> "chef" nằm trong "angrychef", nhưng tránh "Monkey" khớp nhầm "Monkey Hunter")
+	local tWords = {}
+	for w in string.gmatch(string.lower(targetName), "[%a']+") do
+		local wn = normalizeSingular(w)
+		if #wn >= 4 and wn ~= "the" and wn ~= "of" then
+			table.insert(tWords, wn)
+		end
+	end
+
+	if #tWords > 0 then
+		local mWords = {}
+		for mw in string.gmatch(string.lower(model.Name), "[%a']+") do
+			table.insert(mWords, normalizeSingular(mw))
+		end
+		local allMatched = true
+		for _, tw in ipairs(tWords) do
+			local foundWord = false
+			for _, mw in ipairs(mWords) do
+				if mw == tw or string.find(mw, tw, 1, true) then
+					foundWord = true
+					break
+				end
+			end
+			if not foundWord then
+				allMatched = false
+				break
+			end
+		end
+		if allMatched then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function findTargetMobModel(myPos, targetName)
+	if not targetName or targetName == "" or targetName == "-" then return nil end
+
+	if state.lockedMobModel and isAlive(state.lockedMobModel) and isModelMatchingTarget(state.lockedMobModel, targetName) then
+		return state.lockedMobModel
+	end
+	state.lockedMobModel = nil
+
+	local bestModel, bestDist = nil, math.huge
+	local function consider(m)
+		if m:IsA("Model") and isAlive(m) and isModelMatchingTarget(m, targetName) then
+			local r = getRoot(m)
+			local d = (r.Position - myPos).Magnitude
+			if d < bestDist then
+				bestDist = d
+				bestModel = m
+			end
+		end
+	end
+
+	local fightFolder = workspace:FindFirstChild("NPC") and workspace.NPC:FindFirstChild("Fight")
+	if fightFolder then
+		for _, item in ipairs(fightFolder:GetChildren()) do
+			if item:IsA("Model") then consider(item)
+			elseif item:IsA("Folder") then
+				for _, sub in ipairs(item:GetChildren()) do consider(sub) end
+			end
+		end
+	end
+
+	if not bestModel then
+		local npcRoot = workspace:FindFirstChild("NPC")
+		if npcRoot then
+			for _, desc in ipairs(npcRoot:GetDescendants()) do
+				if desc:IsA("Model") and desc.Parent ~= fightFolder then
+					consider(desc)
+				end
+			end
+		end
+	end
+
+	state.lockedMobModel = bestModel
+	return bestModel
+end
+
+local function getFallbackSpot(targetName)
+	if state.selectedMobSpot and state.selectedMobSpot.pos then
+		return state.selectedMobSpot.pos
+	end
+	if state.selectedQuest and state.selectedQuest.mobPos then
+		return state.selectedQuest.mobPos
+	end
+	local tNorm = normalizeSingular(targetName)
+	for _, spot in ipairs(state.mobList) do
+		if normalizeSingular(spot.mob) == tNorm then
+			return spot.pos
+		end
+	end
+	return nil
+end
+
+local function runAutoAttack()
+	local char, myRoot, hum = getCharacter()
+	if not char or not myRoot then return end
+
+	local fightFolder = workspace:FindFirstChild("NPC") and workspace.NPC:FindFirstChild("Fight")
+	if not fightFolder then return end
+
+	local hasEnemyNearby = false
+	local function checkEnemy(m)
+		if hasEnemyNearby then return end
+		if m:IsA("Model") and isAlive(m) then
+			local r = getRoot(m)
+			if r and (r.Position - myRoot.Position).Magnitude <= CONFIG.AuraRadius then
+				hasEnemyNearby = true
+			end
+		end
+	end
+
+	for _, item in ipairs(fightFolder:GetChildren()) do
+		if item:IsA("Model") then checkEnemy(item)
+		elseif item:IsA("Folder") then
+			for _, sub in ipairs(item:GetChildren()) do checkEnemy(sub) end
+		end
+	end
+
+	if not hasEnemyNearby then return end
+
+	local tool = char:FindFirstChildWhichIsA("Tool")
+	if not tool then
+		local bp = player:FindFirstChild("Backpack")
+		local chosen = bp and (bp:FindFirstChild(CONFIG.DefaultTool) or bp:FindFirstChildWhichIsA("Tool"))
+		if chosen then
+			pcall(function() hum:EquipTool(chosen) end)
+			tool = chosen
+		end
+	end
+
+	if tool then
+		pcall(function() tool:Activate() end)
+	end
+end
+
+local function clickGuiCenterOnce(guiObj)
+	if not guiObj or not guiObj:IsA("GuiObject") or not guiObj.Visible then return end
+	local pos, size = guiObj.AbsolutePosition, guiObj.AbsoluteSize
+	if size.X <= 0 or size.Y <= 0 then return end
+
+	local inset = GuiService:GetGuiInset()
+	local cx = pos.X + (size.X * 0.5) + inset.X
+	local cy = pos.Y + (size.Y * 0.5) + inset.Y
+
+	pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+		task.delay(0.04, function()
+			pcall(function() VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1) end)
+		end)
+	end)
+end
+
+local function isGuiReallyVisible(obj)
+	local cur = obj
+	while cur and cur ~= playerGui do
+		if cur:IsA("ScreenGui") and not cur.Enabled then return false end
+		if cur:IsA("GuiObject") and not cur.Visible then return false end
+		cur = cur.Parent
+	end
+	return true
+end
+
+local function getVisibleDialogYes()
+	local rep = playerGui:FindFirstChild("RepeatQuestUi")
+	if rep and rep:IsA("ScreenGui") and rep.Enabled then
+		local y = rep:FindFirstChild("Yes", true)
+		if y and y:IsA("GuiObject") and isGuiReallyVisible(y) then
+			return y, "RepeatQuestUi.Yes"
+		end
+	end
+
+	local dlg = playerGui:FindFirstChild("Dialoge")
+	if dlg and dlg:IsA("ScreenGui") and dlg.Enabled then
+		for _, name in ipairs({ "Bg", "Bg2" }) do
+			local bg = dlg:FindFirstChild(name)
+			local y = bg and bg:FindFirstChild("Yes")
+			if y and y:IsA("GuiObject") and isGuiReallyVisible(y) then
+				return y, "Dialoge." .. name .. ".Yes"
+			end
+		end
+	end
+
+	return nil, nil
+end
+
+local function resolveQuestNPC()
+	local qEntry = state.selectedQuest
+	if not qEntry then return nil, nil, nil end
+
+	local talkFolder = workspace:FindFirstChild("NPC") and workspace.NPC:FindFirstChild("Talk")
+	local liveNPC = talkFolder and talkFolder:FindFirstChild(qEntry.npc)
+	if liveNPC then
+		local r = getRoot(liveNPC)
+		local prompt = (r and r:FindFirstChild("TalkClick")) or liveNPC:FindFirstChildWhichIsA("ProximityPrompt", true)
+		if r then
+			return liveNPC.Name, r.Position, prompt
+		end
+	end
+
+	return qEntry.npc, qEntry.npcPos, nil
+end
+
+local function handleQuestStep(myRoot, qInfo)
+	if state.selectedMobSpot or not state.selectedQuest then
+		return false
+	end
+
+	if qInfo.active then
+		state.dialogOpenedAt = 0
+		return false
+	end
+
+	local now = os.clock()
+	local yesBtn, yesSource = getVisibleDialogYes()
+	if yesBtn then
+		if state.dialogOpenedAt == 0 then state.dialogOpenedAt = now end
+		if (now - state.dialogOpenedAt) > CONFIG.StuckDialogReset then
+			state.dialogOpenedAt = 0
+		elseif (now - state.dialogOpenedAt >= CONFIG.DialogSettleDelay) and (now - state.lastYesTick >= CONFIG.YesCooldown) then
+			state.lastYesTick = now
+			state.debugText = "Xác nhận " .. tostring(yesSource)
+			clickGuiCenterOnce(yesBtn)
+		else
+			state.debugText = "Đợi mở nút xác nhận..."
+		end
+		return true
+	else
+		state.dialogOpenedAt = 0
+	end
+
+	local npcName, npcPos, prompt = resolveQuestNPC()
+	if not npcPos then
+		state.debugText = "Chọn 1 Quest trong bảng"
+		return false
+	end
+
+	local dist = (npcPos - myRoot.Position).Magnitude
+	if dist > 9 then
+		state.debugText = string.format("Nhận Quest -> %s (%.0fm)", npcName, dist)
+		ensureTweenTo(myRoot, CFrame.new(npcPos + Vector3.new(0, 2, -4)))
+		return true
+	end
+
+	stopTween()
+	zeroVelocity(myRoot)
+
+	if prompt and fireproximityprompt and (now - state.lastTalkTick >= CONFIG.TalkCooldown) then
+		state.lastTalkTick = now
+		state.debugText = "Mở hội thoại " .. npcName
+		pcall(fireproximityprompt, prompt)
+	end
+
+	return true
+end
+
+-- ==========================================
+-- GIAO DIỆN BẢNG HUB KHỔNG LỒ (1 NÚT AUTO FARM)
+-- ==========================================
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "MegaQuestFarmHub"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = guiParent
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 320, 0, 395)
+main.Position = UDim2.new(0.04, 0, 0.16, 0)
+main.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+main.BorderSizePixel = 0
+main.Active = true
+main.Parent = screenGui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+local stroke = Instance.new("UIStroke", main)
+stroke.Color = Color3.fromRGB(65, 72, 88)
+stroke.Thickness = 1.2
+
+local topBar = Instance.new("TextLabel")
+topBar.Size = UDim2.new(1, 0, 0, 30)
+topBar.BackgroundColor3 = Color3.fromRGB(30, 34, 44)
+topBar.BorderSizePixel = 0
+topBar.Text = "  MEGA QUEST + MOB AUTO FARM HUB"
+topBar.TextColor3 = Color3.fromRGB(240, 244, 255)
+topBar.Font = Enum.Font.GothamBold
+topBar.TextSize = 12
+topBar.TextXAlignment = Enum.TextXAlignment.Left
+topBar.Parent = main
+Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 8)
+
+local dragging, dragStart, startPos
+table.insert(connections, topBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = main.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+		end)
+	end
+end))
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
+		local d = input.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+	end
+end))
+
+local btnAutoFarm = Instance.new("TextButton")
+btnAutoFarm.Size = UDim2.new(0.60, -12, 0, 30)
+btnAutoFarm.Position = UDim2.new(0, 10, 0, 38)
+btnAutoFarm.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
+btnAutoFarm.BorderSizePixel = 0
+btnAutoFarm.Text = "Auto Farm: OFF"
+btnAutoFarm.TextColor3 = Color3.fromRGB(245, 248, 255)
+btnAutoFarm.Font = Enum.Font.GothamBold
+btnAutoFarm.TextSize = 11
+btnAutoFarm.Parent = main
+Instance.new("UICorner", btnAutoFarm).CornerRadius = UDim.new(0, 6)
+
+local btnScan = Instance.new("TextButton")
+btnScan.Size = UDim2.new(0.40, -10, 0, 30)
+btnScan.Position = UDim2.new(0.60, 2, 0, 38)
+btnScan.BackgroundColor3 = Color3.fromRGB(52, 92, 170)
+btnScan.BorderSizePixel = 0
+btnScan.Text = "Quét & Nạp Đảo"
+btnScan.TextColor3 = Color3.fromRGB(245, 248, 255)
+btnScan.Font = Enum.Font.GothamSemibold
+btnScan.TextSize = 10
+btnScan.Parent = main
+Instance.new("UICorner", btnScan).CornerRadius = UDim.new(0, 6)
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -20, 0, 48)
+statusLabel.Position = UDim2.new(0, 10, 0, 74)
+statusLabel.BackgroundColor3 = Color3.fromRGB(28, 31, 39)
+statusLabel.BorderSizePixel = 0
+statusLabel.Text = " Quest: - | Mob: -\n TT: Chọn Quest/Mob rồi bật Auto Farm"
+statusLabel.TextColor3 = Color3.fromRGB(165, 215, 255)
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 10
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextWrapped = true
+statusLabel.Parent = main
+Instance.new("UICorner", statusLabel).CornerRadius = UDim.new(0, 5)
+
+local btnTabQuest = Instance.new("TextButton")
+btnTabQuest.Size = UDim2.new(0.50, -12, 0, 26)
+btnTabQuest.Position = UDim2.new(0, 10, 0, 128)
+btnTabQuest.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+btnTabQuest.BorderSizePixel = 0
+btnTabQuest.Text = "NPC Quest"
+btnTabQuest.TextColor3 = Color3.fromRGB(245, 248, 255)
+btnTabQuest.Font = Enum.Font.GothamBold
+btnTabQuest.TextSize = 10
+btnTabQuest.Parent = main
+Instance.new("UICorner", btnTabQuest).CornerRadius = UDim.new(0, 5)
+
+local btnTabMob = Instance.new("TextButton")
+btnTabMob.Size = UDim2.new(0.50, -12, 0, 26)
+btnTabMob.Position = UDim2.new(0.50, 2, 0, 128)
+btnTabMob.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
+btnTabMob.BorderSizePixel = 0
+btnTabMob.Text = "Mob / Đảo"
+btnTabMob.TextColor3 = Color3.fromRGB(245, 248, 255)
+btnTabMob.Font = Enum.Font.GothamBold
+btnTabMob.TextSize = 10
+btnTabMob.Parent = main
+Instance.new("UICorner", btnTabMob).CornerRadius = UDim.new(0, 5)
+
+local scrollList = Instance.new("ScrollingFrame")
+scrollList.Size = UDim2.new(1, -20, 1, -168)
+scrollList.Position = UDim2.new(0, 10, 0, 160)
+scrollList.BackgroundColor3 = Color3.fromRGB(15, 17, 21)
+scrollList.BorderSizePixel = 0
+scrollList.ScrollBarThickness = 4
+scrollList.Parent = main
+Instance.new("UICorner", scrollList).CornerRadius = UDim.new(0, 6)
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 4)
+listLayout.Parent = scrollList
+
+local function updateStatus(qInfo)
+	local qTxt = state.selectedQuest and state.selectedQuest.npc or (state.selectedMobSpot and ("Mob:" .. state.selectedMobSpot.mob) or "-")
+	local mTxt = getEffectiveTargetName(qInfo)
+	statusLabel.Text = string.format(" Quest: %s | Mob: %s\n TT: %s", qTxt, mTxt, state.debugText)
+end
+
+local function renderList()
+	for _, c in ipairs(scrollList:GetChildren()) do
+		if c:IsA("TextButton") then c:Destroy() end
+	end
+
+	if state.activeTab == "QUEST" then
+		for idx, item in ipairs(state.questList) do
+			local row = Instance.new("TextButton")
+			row.Size = UDim2.new(1, -6, 0, 28)
+			row.BackgroundColor3 = (state.selectedQuest == item) and Color3.fromRGB(46, 160, 67) or Color3.fromRGB(32, 36, 46)
+			row.BorderSizePixel = 0
+			local tag = item.mob and (" -> " .. item.mob) or (" (" .. item.island .. ")")
+			row.Text = string.format("  #%d %s%s", idx, item.npc, tag)
+			row.TextColor3 = Color3.fromRGB(235, 240, 250)
+			row.Font = Enum.Font.GothamSemibold
+			row.TextSize = 11
+			row.TextXAlignment = Enum.TextXAlignment.Left
+			row.TextTruncate = Enum.TextTruncate.AtEnd
+			row.Parent = scrollList
+			Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
+
+			row.MouseButton1Click:Connect(function()
+				state.selectedQuest = item
+				state.selectedMobSpot = nil
+				state.lockedMobModel = nil
+				stopTween()
+				updateStatus(readCurrentQuest())
+				renderList()
+			end)
+		end
+	else
+		for idx, m in ipairs(state.mobList) do
+			local row = Instance.new("TextButton")
+			row.Size = UDim2.new(1, -6, 0, 28)
+			row.BackgroundColor3 = (state.selectedMobSpot == m) and Color3.fromRGB(46, 160, 67) or Color3.fromRGB(32, 36, 46)
+			row.BorderSizePixel = 0
+			row.Text = string.format("  #%d %s [%s]", idx, m.mob, m.island)
+			row.TextColor3 = Color3.fromRGB(235, 240, 250)
+			row.Font = Enum.Font.GothamSemibold
+			row.TextSize = 11
+			row.TextXAlignment = Enum.TextXAlignment.Left
+			row.TextTruncate = Enum.TextTruncate.AtEnd
+			row.Parent = scrollList
+			Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
+
+			row.MouseButton1Click:Connect(function()
+				state.selectedMobSpot = m
+				state.selectedQuest = nil
+				state.lockedMobModel = nil
+				stopTween()
+				updateStatus(readCurrentQuest())
+				renderList()
+			end)
+		end
+	end
+
+	task.defer(function()
+		scrollList.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 6)
+	end)
+end
+
+btnTabQuest.MouseButton1Click:Connect(function()
+	state.activeTab = "QUEST"
+	btnTabQuest.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+	btnTabMob.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
+	renderList()
+end)
+
+btnTabMob.MouseButton1Click:Connect(function()
+	state.activeTab = "MOB"
+	btnTabMob.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+	btnTabQuest.BackgroundColor3 = Color3.fromRGB(45, 49, 60)
+	renderList()
+end)
+
+btnAutoFarm.MouseButton1Click:Connect(function()
+	state.autoFarm = not state.autoFarm
+	state.lockedMobModel = nil
+	if not state.autoFarm then
+		stopTween()
+		setNoclip(false)
+		state.debugText = "Đã tắt Auto Farm"
+	end
+	btnAutoFarm.Text = state.autoFarm and "Auto Farm: ON" or "Auto Farm: OFF"
+	btnAutoFarm.BackgroundColor3 = state.autoFarm and Color3.fromRGB(46, 160, 67) or Color3.fromRGB(45, 49, 60)
+	updateStatus(readCurrentQuest())
+end)
+
+btnScan.MouseButton1Click:Connect(function()
+	rebuildMegaLists()
+	renderList()
+	updateStatus(readCurrentQuest())
+	btnScan.Text = "Đã nạp!"
+	task.delay(1, function() btnScan.Text = "Quét & Nạp Đảo" end)
+end)
+
+rebuildMegaLists()
+renderList()
+updateStatus(readCurrentQuest())
+
+table.insert(connections, RunService.Stepped:Connect(function()
+	if not state.running then return end
+	if state.autoFarm then
+		setNoclip(true)
+		local _, myRoot = getCharacter()
+		if myRoot then zeroVelocity(myRoot) end
+	elseif state.noclipActive then
+		setNoclip(false)
+	end
+end))
+
+table.insert(connections, RunService.Heartbeat:Connect(function()
+	if not state.running or not state.autoFarm then return end
+
+	local _, myRoot = getCharacter()
+	if not myRoot then return end
+	if guardOutOfBounds(myRoot) then return end
+
+	local qInfo = readCurrentQuest()
+	local sig = tostring(qInfo.active) .. "|" .. tostring(qInfo.id) .. "|" .. tostring(qInfo.name) .. "|" .. tostring(qInfo.enemyVal)
+	if sig ~= state.lastQuestSig then
+		state.lastQuestSig = sig
+		state.lockedMobModel = nil
+		stopTween()
+	end
+
+	local targetName = getEffectiveTargetName(qInfo)
+	updateStatus(qInfo)
+
+	if handleQuestStep(myRoot, qInfo) then
+		updateStatus(qInfo)
+		return
+	end
+
+	local targetModel = findTargetMobModel(myRoot.Position, targetName)
+	local targetRoot = targetModel and getRoot(targetModel)
+
+	if not targetRoot then
+		local fallbackPos = getFallbackSpot(targetName)
+		if fallbackPos and (fallbackPos - myRoot.Position).Magnitude > CONFIG.SnapDistance then
+			state.debugText = string.format("Bay tới bãi %s...", targetName)
+			ensureTweenTo(myRoot, makeDownwardHoverCFrame(fallbackPos, CONFIG.HoverHeight))
+		else
+			stopTween()
+			state.debugText = string.format("Đang chờ mob: %s...", targetName)
+		end
+		updateStatus(qInfo)
+		return
+	end
+
+	state.debugText = string.format("Farm %s (%d/%d)", targetModel.Name, qInfo.cur, qInfo.max)
+	updateStatus(qInfo)
+
+	local hoverCF = makeDownwardHoverCFrame(targetRoot.Position, CONFIG.HoverHeight)
+	local dist = (hoverCF.Position - myRoot.Position).Magnitude
+
+	if dist > CONFIG.SnapDistance then
+		ensureTweenTo(myRoot, hoverCF)
+	else
+		stopTween()
+		zeroVelocity(myRoot)
+		myRoot.CFrame = hoverCF
+	end
+end))
+
+task.spawn(function()
+	while state.running do
+		if state.autoFarm then
+			runAutoAttack()
+		end
+		task.wait(CONFIG.AuraInterval)
+	end
+end)
