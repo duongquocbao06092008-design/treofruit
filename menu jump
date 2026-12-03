@@ -1,0 +1,220 @@
+getgenv().Speed = 16
+getgenv().InfJumpEnabled = false
+getgenv().FlyEnabled = false
+getgenv().FlySpeed = 50
+
+-- Cấu hình Phím tắt
+local FLY_KEY = Enum.KeyCode.H        
+local INFJUMP_KEY = Enum.KeyCode.J    
+local UI_TOGGLE_KEY = Enum.KeyCode.RightControl 
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Camera = workspace.CurrentCamera
+
+-- 1. HỆ THỐNG VÒNG LẶP CHẠY NGẦM
+if not getgenv().CombinedMegaLoop then
+    getgenv().CombinedMegaLoop = true
+    
+    -- Khóa tốc độ chạy thường (Chỉ áp dụng khi tắt Fly)
+    task.spawn(function()
+        while task.wait() do
+            pcall(function()
+                if not getgenv().FlyEnabled and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+                    LocalPlayer.Character.Humanoid.WalkSpeed = getgenv().Speed
+                end
+            end)
+        end
+    end)
+    
+    -- Nhảy vô hạn
+    UserInputService.JumpRequest:Connect(function()
+        if getgenv().InfJumpEnabled and not getgenv().FlyEnabled then
+            pcall(function()
+                local humanoid = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                if humanoid then humanoid:ChangeState(Enum.HumanoidStateType.Jumping) end
+            end)
+        end
+    end)
+end
+
+-- 2. HỆ THỐNG BAY CƠ CHẾ GIẢ LẬP VẬN TỐC (CHỐNG ĐỨNG YÊN & ĐỒNG BỘ SERVER)
+local flyConnection
+
+local function startFlying()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hrp = char:WaitForChild("HumanoidRootPart", 5)
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not humanoid then return end
+    
+    -- Chuyển Humanoid sang dạng Physics để vô hiệu hóa trọng lực mặc định
+    humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+    
+    flyConnection = RunService.RenderStepped:Connect(function()
+        if not getgenv().FlyEnabled or not char:IsDescendantOf(workspace) or not hrp:IsDescendantOf(workspace) then
+            if flyConnection then flyConnection:Disconnect() end
+            return
+        end
+        
+        -- Tính toán hướng di chuyển dựa trên Camera
+        local lv = Camera.CFrame.LookVector
+        local rv = Camera.CFrame.RightVector
+        local moveDirection = Vector3.new(0, 0, 0)
+        
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDirection = moveDirection + lv end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDirection = moveDirection - lv end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDirection = moveDirection + rv end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDirection = moveDirection - rv end
+        
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then 
+            moveDirection = moveDirection + Vector3.new(0, 1, 0) 
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.E) then 
+            moveDirection = moveDirection - Vector3.new(0, 1, 0) 
+        end
+        
+        -- Tính toán vị trí và vận tốc mới
+        local velocity = Vector3.new(0, 0.1, 0) -- Lực nâng nhẹ để chống rơi tự do khi đứng yên
+        if moveDirection.Magnitude > 0 then
+            velocity = moveDirection.Unit * getgenv().FlySpeed
+        end
+        
+        -- Áp dụng vận tốc trực tiếp vào thuộc tính gốc của Roblox để ép Server đồng bộ
+        hrp.AssemblyLinearVelocity = velocity
+        
+        -- Cập nhật tọa độ di chuyển
+        local nextPosition = hrp.Position + (velocity * RunService.RenderStepped:Wait())
+        hrp.CFrame = CFrame.new(nextPosition, nextPosition + Vector3.new(lv.X, 0, lv.Z))
+    end)
+end
+
+local function stopFlying()
+    if flyConnection then flyConnection:Disconnect() end
+    pcall(function()
+        local char = LocalPlayer.Character
+        if char then
+            local humanoid = char:FindFirstChildOfClass("Humanoid")
+            if humanoid then humanoid:ChangeState(Enum.HumanoidStateType.GettingUp) end
+            if char:FindFirstChild("HumanoidRootPart") then
+                char.HumanoidRootPart.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+            end
+        end
+    end)
+end
+
+-- Tự động dọn dẹp khi chết
+LocalPlayer.CharacterAdded:Connect(function(char)
+    getgenv().FlyEnabled = false
+    stopFlying()
+end)
+
+-- 3. TẠO GIAO DIỆN (UI) ĐIỀU KHIỂN (Giữ nguyên giao diện của bạn)
+local oldGui = game.CoreGui:FindFirstChild("MegaControlUI")
+if oldGui then oldGui:Destroy() end
+
+local ScreenGui = Instance.new("ScreenGui", game.CoreGui)
+ScreenGui.Name = "MegaControlUI"
+
+local MainFrame = Instance.new("Frame", ScreenGui)
+MainFrame.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+MainFrame.Position = UDim2.new(0.05, 0, 0.25, 0)
+MainFrame.Size = UDim2.new(0, 170, 0, 210)
+MainFrame.Active = true
+MainFrame.Draggable = true
+
+local UICorner = Instance.new("UICorner", MainFrame)
+UICorner.CornerRadius = UDim.new(0, 8)
+
+local Title = Instance.new("TextLabel", MainFrame)
+Title.BackgroundTransparency = 1
+Title.Size = UDim2.new(1, 0, 0, 30)
+Title.Font = Enum.Font.SourceSansBold
+Title.Text = "MEGA CHEAT MENU"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextSize = 14
+
+local function createToggle(name, text, pos, defaultState, callback)
+    local btn = Instance.new("TextButton", MainFrame)
+    btn.Size = UDim2.new(0.85, 0, 0, 30)
+    btn.Position = pos
+    btn.Font = Enum.Font.SourceSansBold
+    btn.TextSize = 12
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+    
+    local function updateUI(state)
+        if state then
+            btn.BackgroundColor3 = Color3.fromRGB(46, 139, 87)
+            btn.Text = name .. ": BẬT (" .. text .. ")"
+        else
+            btn.BackgroundColor3 = Color3.fromRGB(178, 34, 34)
+            btn.Text = name .. ": TẮT (" .. text .. ")"
+        end
+    end
+    updateUI(defaultState)
+    btn.MouseButton1Click:Connect(callback)
+    return updateUI
+end
+
+local function createInput(placeholder, text, pos, callback)
+    local box = Instance.new("TextBox", MainFrame)
+    box.Size = UDim2.new(0.85, 0, 0, 30)
+    box.Position = pos
+    box.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+    box.Font = Enum.Font.SourceSansBold
+    box.Text = text
+    box.PlaceholderText = placeholder
+    box.TextColor3 = Color3.fromRGB(0, 255, 150)
+    box.TextSize = 14
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
+    box.FocusLost:Connect(function()
+        local num = tonumber(box.Text)
+        if num then callback(num) else box.Text = text end
+    end)
+end
+
+createInput("Tốc độ chạy...", tostring(getgenv().Speed), UDim2.new(0.075, 0, 0, 35), function(val) getgenv().Speed = val end)
+
+local updateJumpUI = createToggle("INF JUMP", "[J]", UDim2.new(0.075, 0, 0, 70), getgenv().InfJumpEnabled, function()
+    getgenv().InfJumpEnabled = not getgenv().InfJumpEnabled
+    updateJumpUI(getgenv().InfJumpEnabled)
+end)
+
+local updateFlyUI
+updateFlyUI = createToggle("FLY", "[F]", UDim2.new(0.075, 0, 0, 105), getgenv().FlyEnabled, function()
+    getgenv().FlyEnabled = not getgenv().FlyEnabled
+    updateFlyUI(getgenv().FlyEnabled)
+    if getgenv().FlyEnabled then startFlying() else stopFlying() end
+end)
+
+createInput("Tốc độ bay...", tostring(getgenv().FlySpeed), UDim2.new(0.075, 0, 0, 140), function(val) getgenv().FlySpeed = val end)
+
+local Subtitle = Instance.new("TextLabel", MainFrame)
+Subtitle.BackgroundTransparency = 1
+Subtitle.Position = UDim2.new(0, 0, 0, 180)
+Subtitle.Size = UDim2.new(1, 0, 0, 25)
+Subtitle.Font = Enum.Font.SourceSansItalic
+Subtitle.Text = "[R-Ctrl] Ẩn/Hiện Menu"
+Subtitle.TextColor3 = Color3.fromRGB(150, 150, 150)
+Subtitle.TextSize = 11
+
+-- 4. ĐĂNG KÝ PHÍM TẮT ĐIỀU KHIỂN
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    
+    if input.KeyCode == FLY_KEY then
+        getgenv().FlyEnabled = not getgenv().FlyEnabled
+        updateFlyUI(getgenv().FlyEnabled)
+        if getgenv().FlyEnabled then startFlying() else stopFlying() end
+        
+    elseif input.KeyCode == INFJUMP_KEY then
+        getgenv().InfJumpEnabled = not getgenv().InfJumpEnabled
+        updateJumpUI(getgenv().InfJumpEnabled)
+        
+    elseif input.KeyCode == UI_TOGGLE_KEY then
+        MainFrame.Visible = not MainFrame.Visible
+    end
+end)
